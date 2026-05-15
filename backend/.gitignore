@@ -1,0 +1,14 @@
+node_modules/
+.env
+.DS_Store
+*.log
+coverage/
+uploads/
+dist/
+build/
+.vscode/
+.idea/
+*.pem
+*.key
+
+/src/generated/prisma

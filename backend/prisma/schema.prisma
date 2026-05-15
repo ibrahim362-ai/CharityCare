@@ -1,0 +1,627 @@
+// Prisma Schema for CharityCare
+// Database: PostgreSQL 18
+
+generator client {
+  provider = "prisma-client-js"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================
+// USER MANAGEMENT
+// ============================================
+
+model users {
+  id                 String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  role               String    @db.VarChar(20) // admin, donor, adopter, nurse, storekeeper, caregiver, cleaner, security, staff, beneficiary
+  name               String    @db.VarChar(255)
+  email              String    @unique @db.VarChar(255)
+  phone              String?   @db.VarChar(50)
+  password_hash      String    @db.VarChar(255)
+  is_verified        Boolean?  @default(false)
+  status             String?   @default("pending") @db.VarChar(20) // active, blocked, pending
+  two_factor_secret  String?   @db.VarChar(255)
+  two_factor_enabled Boolean?  @default(false)
+  profile_photo      String?   @db.VarChar(500)
+  address            String?
+  created_at         DateTime? @default(now()) @db.Timestamp(6)
+  updated_at         DateTime? @default(now()) @db.Timestamp(6)
+
+  // Relations
+  audit_logs                audit_logs[]
+  children                  children[]
+  content                   content[]
+  donations                 donations[]
+  email_verification_tokens email_verification_tokens[]
+  foster_requests           foster_requests[]
+  notifications             notifications[]
+  password_reset_tokens     password_reset_tokens[]
+  daily_reports             daily_reports[]
+  medical_records           medical_records[]
+  security_logs             security_logs[]
+  visitor_logs              visitor_logs[]
+  inventory                 inventory[]
+  stock_transfers_approved  stock_transfers[] @relation("StockTransferApprover")
+  stock_transfers_made      stock_transfers[] @relation("StockTransferrer")
+  consumption_logs          consumption_logs[]
+  attendance                attendance[]
+  maintenance_created       maintenance_logs[] @relation("MaintenanceCreator")
+  maintenance_assigned      maintenance_logs[] @relation("MaintenanceAssignee")
+
+  @@index([email], map: "idx_users_email")
+  @@index([role], map: "idx_users_role")
+}
+
+// ============================================
+// CHILDREN MANAGEMENT
+// ============================================
+
+model children {
+  id               String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name             String    @db.VarChar(255)
+  dob              DateTime  @db.Date
+  gender           String?   @db.VarChar(10) // male, female, other
+  health_status    String?
+  education_status String?
+  profile_photo    String?   @db.VarChar(500)
+  progress_notes   Json?     @default("[]")
+  background_story String?
+  special_needs    String?
+  created_by       String?   @db.Uuid
+  status           String?   @default("active") @db.VarChar(20) // active, adopted, fostered, inactive
+  created_at       DateTime? @default(now()) @db.Timestamp(6)
+  updated_at       DateTime? @default(now()) @db.Timestamp(6)
+
+  // Relations
+  users           users?            @relation(fields: [created_by], references: [id], onUpdate: NoAction, onDelete: SetNull)
+  donations       donations[]
+  foster_requests foster_requests[]
+  daily_reports   daily_reports[]
+  medical_records medical_records[]
+  attendance      attendance[]
+
+  @@index([status], map: "idx_children_status")
+}
+
+// ============================================
+// DONATIONS
+// ============================================
+
+model donations {
+  id                  String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  donor_id            String?   @db.Uuid
+  child_id            String?   @db.Uuid
+  amount              Decimal?  @db.Decimal(12, 2)
+  currency            String?   @default("ETB") @db.VarChar(10)
+  payment_method      String?   @db.VarChar(50) // stripe, paypal, CBE, Telebirr
+  status              String?   @default("pending") @db.VarChar(20) // pending, completed, failed, refunded
+  transaction_id      String?   @unique @db.VarChar(255)
+  is_recurring        Boolean?  @default(false)
+  recurring_frequency String?   @db.VarChar(20)
+  receipt_url         String?   @db.VarChar(500)
+  notes               String?
+  metadata            Json?
+  // New fields for in-kind donations
+  donor_name          String?   @db.VarChar(255)
+  donor_email         String?   @db.VarChar(255)
+  donor_contact       String?   @db.VarChar(100)
+  donor_type          String?   @db.VarChar(20) // individual, company, government
+  donation_type       String?   @db.VarChar(100)
+  items               String?
+  value               Decimal?  @db.Decimal(12, 2)
+  created_at          DateTime? @default(now()) @db.Timestamp(6)
+  updated_at          DateTime? @default(now()) @db.Timestamp(6)
+
+  // Relations
+  children children? @relation(fields: [child_id], references: [id], onUpdate: NoAction, onDelete: SetNull)
+  users    users?    @relation(fields: [donor_id], references: [id], onUpdate: NoAction, onDelete: SetNull)
+
+  @@index([donor_id], map: "idx_donations_donor")
+  @@index([status], map: "idx_donations_status")
+  @@index([donor_type], map: "idx_donations_donor_type")
+  @@index([donation_type], map: "idx_donations_donation_type")
+}
+
+// ============================================
+// CONTENT MANAGEMENT
+// ============================================
+
+model content {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  type           String    @db.VarChar(50) // news, event, announcement, blog
+  title          String    @db.VarChar(255)
+  slug           String    @unique @db.VarChar(255)
+  body           String
+  excerpt        String?
+  featured_image String?   @db.VarChar(500)
+  meta           Json?
+  created_by     String?   @db.Uuid
+  published      Boolean?  @default(false)
+  published_at   DateTime? @db.Timestamp(6)
+  created_at     DateTime? @default(now()) @db.Timestamp(6)
+  updated_at     DateTime? @default(now()) @db.Timestamp(6)
+
+  // Relations
+  users users? @relation(fields: [created_by], references: [id], onUpdate: NoAction, onDelete: SetNull)
+
+  @@index([type], map: "idx_content_type")
+}
+
+// ============================================
+// FOSTER/ADOPTION REQUESTS
+// ============================================
+
+model foster_requests {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  child_id        String?   @db.Uuid
+  requester_name  String    @db.VarChar(255)
+  requester_email String    @db.VarChar(255)
+  requester_phone String?   @db.VarChar(50)
+  request_type    String?   @db.VarChar(20) // foster, adoption
+  status          String?   @default("pending") @db.VarChar(20) // pending, approved, rejected
+  notes           String?
+  reviewed_by     String?   @db.Uuid
+  reviewed_at     DateTime? @db.Timestamp(6)
+  created_at      DateTime? @default(now()) @db.Timestamp(6)
+  updated_at      DateTime? @default(now()) @db.Timestamp(6)
+
+  // Relations
+  children children? @relation(fields: [child_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  users    users?    @relation(fields: [reviewed_by], references: [id], onUpdate: NoAction, onDelete: SetNull)
+}
+
+// ============================================
+// NOTIFICATIONS
+// ============================================
+
+model notifications {
+  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  user_id    String?   @db.Uuid
+  type       String?   @db.VarChar(20) // email, sms, push
+  title      String?   @db.VarChar(255)
+  message    String
+  is_read    Boolean?  @default(false)
+  metadata   Json?
+  created_at DateTime? @default(now()) @db.Timestamp(6)
+
+  // Relations
+  users users? @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+}
+
+// ============================================
+// AUDIT LOGS
+// ============================================
+
+model audit_logs {
+  id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  user_id       String?   @db.Uuid
+  action        String    @db.VarChar(255)
+  resource_type String?   @db.VarChar(100)
+  resource_id   String?   @db.Uuid
+  description   String?
+  ip_address    String?   @db.VarChar(50)
+  user_agent    String?
+  metadata      Json?
+  created_at    DateTime? @default(now()) @db.Timestamp(6)
+
+  // Relations
+  users users? @relation(fields: [user_id], references: [id], onUpdate: NoAction, onDelete: SetNull)
+
+  @@index([user_id], map: "idx_audit_logs_user")
+}
+
+// ============================================
+// AUTHENTICATION TOKENS
+// ============================================
+
+// ============================================
+// DAILY REPORTS
+// ============================================
+
+model daily_reports {
+  id                String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  child_id          String?   @db.Uuid
+  report_date       DateTime  @db.Date
+  food              String?
+  health            String?
+  activities        String?
+  mood              String?   @default("happy") @db.VarChar(20)
+  note              String?
+  created_by        String?   @db.Uuid
+  created_at        DateTime? @default(now()) @db.Timestamp(6)
+  updated_at        DateTime? @default(now()) @db.Timestamp(6)
+
+  // Relations
+  children children? @relation(fields: [child_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  users    users?    @relation(fields: [created_by], references: [id], onUpdate: NoAction, onDelete: SetNull)
+
+  @@unique([child_id, report_date], map: "daily_reports_child_id_report_date_key")
+  @@index([child_id], map: "idx_daily_reports_child")
+  @@index([report_date], map: "idx_daily_reports_date")
+  @@index([mood], map: "idx_daily_reports_mood")
+}
+
+// ============================================
+// AUTHENTICATION TOKENS
+// ============================================
+
+model email_verification_tokens {
+  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  user_id    String?   @db.Uuid
+  token      String    @unique @db.VarChar(255)
+  expires_at DateTime  @db.Timestamp(6)
+  used       Boolean?  @default(false)
+  created_at DateTime? @default(now()) @db.Timestamp(6)
+
+  // Relations
+  users users? @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+}
+
+model password_reset_tokens {
+  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  user_id    String?   @db.Uuid
+  token      String    @unique @db.VarChar(255)
+  expires_at DateTime  @db.Timestamp(6)
+  used       Boolean?  @default(false)
+  created_at DateTime? @default(now()) @db.Timestamp(6)
+
+  // Relations
+  users users? @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+}
+
+// ============================================
+// MEDICAL RECORDS (Nurse Role)
+// ============================================
+
+model medical_records {
+  id                String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  child_id          String?   @db.Uuid
+  record_type       String    @db.VarChar(50) // checkup, vaccination, medication, emergency
+  title             String    @db.VarChar(255)
+  description       String?
+  diagnosis         String?
+  treatment         String?
+  medications       Json?     @default("[]")
+  vital_signs       Json?     // temperature, blood_pressure, heart_rate, etc.
+  allergies         String?
+  notes             String?
+  next_appointment  DateTime? @db.Timestamp(6)
+  created_by        String?   @db.Uuid
+  created_at        DateTime? @default(now()) @db.Timestamp(6)
+  updated_at        DateTime? @default(now()) @db.Timestamp(6)
+
+  // Relations
+  children children? @relation(fields: [child_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  users    users?    @relation(fields: [created_by], references: [id], onUpdate: NoAction, onDelete: SetNull)
+
+  @@index([child_id], map: "idx_medical_records_child")
+  @@index([record_type], map: "idx_medical_records_type")
+  @@index([created_at], map: "idx_medical_records_date")
+}
+
+// ============================================
+// MAINTENANCE LOGS (Cleaner Role)
+// ============================================
+
+model maintenance_logs {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  area            String    @db.VarChar(100) // kitchen, dormitory, playground, etc.
+  task_type       String    @db.VarChar(50) // cleaning, repair, inspection, supply_request
+  title           String    @db.VarChar(255)
+  description     String?
+  status          String?   @default("pending") @db.VarChar(20) // pending, in_progress, completed, cancelled
+  priority        String?   @default("medium") @db.VarChar(20) // low, medium, high, urgent
+  supplies_used   Json?     @default("[]")
+  supplies_needed Json?     @default("[]")
+  estimated_cost  Decimal?  @db.Decimal(10, 2)
+  actual_cost     Decimal?  @db.Decimal(10, 2)
+  completed_at    DateTime? @db.Timestamp(6)
+  created_by      String?   @db.Uuid
+  assigned_to     String?   @db.Uuid
+  created_at      DateTime? @default(now()) @db.Timestamp(6)
+  updated_at      DateTime? @default(now()) @db.Timestamp(6)
+
+  // Relations
+  creator  users? @relation("MaintenanceCreator", fields: [created_by], references: [id], onUpdate: NoAction, onDelete: SetNull)
+  assignee users? @relation("MaintenanceAssignee", fields: [assigned_to], references: [id], onUpdate: NoAction, onDelete: SetNull)
+
+  @@index([area], map: "idx_maintenance_logs_area")
+  @@index([status], map: "idx_maintenance_logs_status")
+  @@index([priority], map: "idx_maintenance_logs_priority")
+  @@index([created_at], map: "idx_maintenance_logs_date")
+}
+
+// ============================================
+// SECURITY LOGS (Security Role)
+// ============================================
+
+model security_logs {
+  id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  event_type    String    @db.VarChar(50) // entry, exit, incident, patrol, emergency
+  title         String    @db.VarChar(255)
+  description   String?
+  location      String?   @db.VarChar(100)
+  severity      String?   @default("low") @db.VarChar(20) // low, medium, high, critical
+  status        String?   @default("open") @db.VarChar(20) // open, investigating, resolved, closed
+  involved_persons Json?  @default("[]")
+  actions_taken String?
+  follow_up_required Boolean? @default(false)
+  resolved_at   DateTime? @db.Timestamp(6)
+  created_by    String?   @db.Uuid
+  created_at    DateTime? @default(now()) @db.Timestamp(6)
+  updated_at    DateTime? @default(now()) @db.Timestamp(6)
+
+  // Relations
+  users users? @relation(fields: [created_by], references: [id], onUpdate: NoAction, onDelete: SetNull)
+
+  @@index([event_type], map: "idx_security_logs_type")
+  @@index([severity], map: "idx_security_logs_severity")
+  @@index([status], map: "idx_security_logs_status")
+  @@index([created_at], map: "idx_security_logs_date")
+}
+
+// ============================================
+// VISITOR LOGS (Security Role)
+// ============================================
+
+model visitor_logs {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  visitor_name    String    @db.VarChar(255)
+  visitor_phone   String?   @db.VarChar(50)
+  visitor_email   String?   @db.VarChar(255)
+  visitor_id_type String?   @db.VarChar(50) // national_id, passport, driver_license
+  visitor_id_number String? @db.VarChar(100)
+  purpose         String    @db.VarChar(255)
+  person_to_visit String?   @db.VarChar(255)
+  entry_time      DateTime  @db.Timestamp(6)
+  exit_time       DateTime? @db.Timestamp(6)
+  status          String?   @default("checked_in") @db.VarChar(20) // checked_in, checked_out, overstayed
+  notes           String?
+  emergency_contact String? @db.VarChar(255)
+  created_by      String?   @db.Uuid
+  created_at      DateTime? @default(now()) @db.Timestamp(6)
+  updated_at      DateTime? @default(now()) @db.Timestamp(6)
+
+  // Relations
+  users users? @relation(fields: [created_by], references: [id], onUpdate: NoAction, onDelete: SetNull)
+
+  @@index([visitor_name], map: "idx_visitor_logs_name")
+  @@index([entry_time], map: "idx_visitor_logs_entry")
+  @@index([status], map: "idx_visitor_logs_status")
+  @@index([created_at], map: "idx_visitor_logs_date")
+}
+
+// ============================================
+// INVENTORY MANAGEMENT (Enhanced for Multi-level)
+// ============================================
+
+model inventory {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  item_name       String    @db.VarChar(255)
+  category        String    @db.VarChar(100) // food, medical, cleaning, educational, clothing
+  subcategory     String?   @db.VarChar(100)
+  unit            String    @db.VarChar(50) // kg, pieces, liters, boxes
+  
+  // Multi-level inventory
+  main_stock      Int?      @default(0)
+  weekly_stock    Int?      @default(0)
+  daily_stock     Int?      @default(0)
+  
+  // Thresholds
+  min_threshold   Int?      @default(10)
+  max_threshold   Int?      @default(1000)
+  reorder_level   Int?      @default(20)
+  
+  // Pricing
+  unit_cost       Decimal?  @db.Decimal(10, 2)
+  supplier        String?   @db.VarChar(255)
+  supplier_contact String?  @db.VarChar(255)
+  
+  // Metadata
+  description     String?
+  storage_location String? @db.VarChar(100)
+  expiry_date     DateTime? @db.Date
+  batch_number    String?   @db.VarChar(100)
+  
+  created_by      String?   @db.Uuid
+  created_at      DateTime? @default(now()) @db.Timestamp(6)
+  updated_at      DateTime? @default(now()) @db.Timestamp(6)
+
+  // Relations
+  users            users?             @relation(fields: [created_by], references: [id], onUpdate: NoAction, onDelete: SetNull)
+  stock_transfers  stock_transfers[]
+  consumption_logs consumption_logs[]
+
+  @@index([category], map: "idx_inventory_category")
+  @@index([item_name], map: "idx_inventory_name")
+  @@index([main_stock], map: "idx_inventory_main_stock")
+  @@index([expiry_date], map: "idx_inventory_expiry")
+}
+
+// ============================================
+// STOCK TRANSFERS (Storekeeper Role)
+// ============================================
+
+model stock_transfers {
+  id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  inventory_id  String?   @db.Uuid
+  transfer_type String    @db.VarChar(20) // main_to_weekly, weekly_to_daily, daily_to_consumption
+  from_level    String    @db.VarChar(20) // main, weekly, daily
+  to_level      String    @db.VarChar(20) // weekly, daily, consumption
+  quantity      Int
+  reason        String?   @db.VarChar(255)
+  notes         String?
+  approved_by   String?   @db.Uuid
+  status        String?   @default("pending") @db.VarChar(20) // pending, approved, rejected, completed
+  transferred_by String?  @db.Uuid
+  created_at    DateTime? @default(now()) @db.Timestamp(6)
+  updated_at    DateTime? @default(now()) @db.Timestamp(6)
+
+  // Relations
+  inventory    inventory? @relation(fields: [inventory_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  approver     users?     @relation("StockTransferApprover", fields: [approved_by], references: [id], onUpdate: NoAction, onDelete: SetNull)
+  transferrer  users?     @relation("StockTransferrer", fields: [transferred_by], references: [id], onUpdate: NoAction, onDelete: SetNull)
+
+  @@index([inventory_id], map: "idx_stock_transfers_inventory")
+  @@index([transfer_type], map: "idx_stock_transfers_type")
+  @@index([status], map: "idx_stock_transfers_status")
+  @@index([created_at], map: "idx_stock_transfers_date")
+}
+
+// ============================================
+// CONSUMPTION LOGS (All Staff Roles)
+// ============================================
+
+model consumption_logs {
+  id           String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  inventory_id String?   @db.Uuid
+  quantity     Int
+  purpose      String?   @db.VarChar(255) // meal_preparation, cleaning, medical_care, education
+  used_by      String?   @db.VarChar(255) // which child/area/activity
+  notes        String?
+  recorded_by  String?   @db.Uuid
+  created_at   DateTime? @default(now()) @db.Timestamp(6)
+
+  // Relations
+  inventory inventory? @relation(fields: [inventory_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  users     users?     @relation(fields: [recorded_by], references: [id], onUpdate: NoAction, onDelete: SetNull)
+
+  @@index([inventory_id], map: "idx_consumption_logs_inventory")
+  @@index([purpose], map: "idx_consumption_logs_purpose")
+  @@index([created_at], map: "idx_consumption_logs_date")
+}
+
+// ============================================
+// ATTENDANCE TRACKING (Caregiver Role)
+// ============================================
+
+model attendance {
+  id           String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  child_id     String?   @db.Uuid
+  date         DateTime  @db.Date
+  status       String    @db.VarChar(20) // present, absent, sick, excused
+  check_in     DateTime? @db.Timestamp(6)
+  check_out    DateTime? @db.Timestamp(6)
+  activities   Json?     @default("[]") // list of activities participated in
+  notes        String?
+  recorded_by  String?   @db.Uuid
+  created_at   DateTime? @default(now()) @db.Timestamp(6)
+  updated_at   DateTime? @default(now()) @db.Timestamp(6)
+
+  // Relations
+  children children? @relation(fields: [child_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  users    users?    @relation(fields: [recorded_by], references: [id], onUpdate: NoAction, onDelete: SetNull)
+
+  @@unique([child_id, date], map: "attendance_child_id_date_key")
+  @@index([child_id], map: "idx_attendance_child")
+  @@index([date], map: "idx_attendance_date")
+  @@index([status], map: "idx_attendance_status")
+}
+
+// ============================================
+// STAFF MANAGEMENT
+// ============================================
+
+model staff {
+  id                String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name              String    @db.VarChar(255)
+  email             String    @unique @db.VarChar(255)
+  phone             String?   @db.VarChar(50)
+  username          String    @unique @db.VarChar(100)
+  password_hash     String    @db.VarChar(255)
+  role              String    @db.VarChar(50) // caregiver, inventory_manager, nurse, security
+  address           String?
+  emergency_contact String?   @db.VarChar(50)
+  id_number         String?   @unique @db.VarChar(50)
+  bio               String?
+  profile_photo     String?   @db.VarChar(500)
+  status            String?   @default("active") @db.VarChar(20) // active, inactive, blocked
+  last_password_change DateTime? @db.Timestamp(6)
+  created_at        DateTime? @default(now()) @db.Timestamp(6)
+  updated_at        DateTime? @default(now()) @db.Timestamp(6)
+
+  // Relations
+  staff_attendance     staff_attendance[]
+  staff_tasks          staff_tasks[]
+  staff_notifications  staff_notifications[]
+
+  @@index([email], map: "idx_staff_email")
+  @@index([username], map: "idx_staff_username")
+  @@index([role], map: "idx_staff_role")
+  @@index([status], map: "idx_staff_status")
+}
+
+// ============================================
+// STAFF ATTENDANCE
+// ============================================
+
+model staff_attendance {
+  id           String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  staff_id     String?   @db.Uuid
+  date         DateTime  @db.Date
+  check_in     DateTime? @db.Timestamp(6)
+  check_out    DateTime? @db.Timestamp(6)
+  hours_worked Decimal?  @db.Decimal(4, 2)
+  status       String?   @db.VarChar(20) // present, absent, late, half_day
+  notes        String?
+  created_at   DateTime? @default(now()) @db.Timestamp(6)
+  updated_at   DateTime? @default(now()) @db.Timestamp(6)
+
+  // Relations
+  staff staff? @relation(fields: [staff_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([staff_id, date], map: "staff_attendance_staff_id_date_key")
+  @@index([staff_id], map: "idx_staff_attendance_staff")
+  @@index([date], map: "idx_staff_attendance_date")
+  @@index([status], map: "idx_staff_attendance_status")
+}
+
+// ============================================
+// STAFF TASKS
+// ============================================
+
+model staff_tasks {
+  id           String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  staff_id     String?   @db.Uuid
+  title        String    @db.VarChar(255)
+  description  String?
+  priority     String?   @default("medium") @db.VarChar(20) // low, medium, high
+  status       String?   @default("pending") @db.VarChar(20) // pending, in_progress, completed
+  due_date     DateTime? @db.Date
+  completed_at DateTime? @db.Timestamp(6)
+  created_at   DateTime? @default(now()) @db.Timestamp(6)
+  updated_at   DateTime? @default(now()) @db.Timestamp(6)
+
+  // Relations
+  staff staff? @relation(fields: [staff_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([staff_id], map: "idx_staff_tasks_staff")
+  @@index([status], map: "idx_staff_tasks_status")
+  @@index([priority], map: "idx_staff_tasks_priority")
+  @@index([due_date], map: "idx_staff_tasks_due_date")
+}
+
+// ============================================
+// STAFF NOTIFICATIONS
+// ============================================
+
+model staff_notifications {
+  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  staff_id   String?   @db.Uuid
+  title      String    @db.VarChar(255)
+  message    String
+  type       String?   @default("info") @db.VarChar(20) // info, success, warning, error
+  is_read    Boolean?  @default(false)
+  created_at DateTime? @default(now()) @db.Timestamp(6)
+
+  // Relations
+  staff staff? @relation(fields: [staff_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([staff_id], map: "idx_staff_notifications_staff")
+  @@index([is_read], map: "idx_staff_notifications_read")
+  @@index([created_at], map: "idx_staff_notifications_date")
+}
